@@ -292,7 +292,6 @@ export default function MarketDashboard() {
           <a href="#converter">Convert</a>
         </nav>
         <div className="rates-header-actions">
-          <Link className="rates-live-label" href="/admin">Admin</Link>
           <button
             type="button"
             className="theme-toggle"
@@ -548,7 +547,6 @@ export default function MarketDashboard() {
         <span>© 2026 Ogxchange</span>
         <div className="rates-footer-links">
           <Link href="/privacy-policy">Privacy Policy</Link>
-          <Link href="/admin">Rate management</Link>
           <span>Market data · Indicative only</span>
         </div>
       </footer>
