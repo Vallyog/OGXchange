@@ -178,7 +178,9 @@ create trigger exchange_settings_set_updated_at
 
 create table public.orders (
   id uuid primary key default gen_random_uuid(),
-  reference text not null unique default ('OGX-' || upper(encode(gen_random_bytes(6), 'hex'))),
+  reference text not null unique default (
+    'OGX-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))
+  ),
   user_id uuid not null references public.profiles (id) on delete restrict,
   asset_id uuid not null references public.assets (id) on delete restrict,
   network_id uuid references public.asset_networks (id) on delete restrict,

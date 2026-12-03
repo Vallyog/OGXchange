@@ -4,29 +4,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  NAIRA_TO_CRYPTO_PREMIUM_PERCENT,
-  marketAssets,
-  type MarketRatesResponse,
-} from "@/lib/market-assets";
-
-const nairaFormatter = new Intl.NumberFormat("en-NG", {
-  style: "currency",
-  currency: "NGN",
-  maximumFractionDigits: 2,
-});
-
-const numberFormatter = new Intl.NumberFormat("en-NG", {
-  maximumFractionDigits: 2,
-});
-
-function formatNaira(value: number) {
-  return nairaFormatter.format(value);
-}
-
-function formatCrypto(value: number, symbol: string) {
-  const maximumFractionDigits = symbol === "BTC" ? 8 : 6;
-  return `${new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value)} ${symbol}`;
-}
+  calculateInputForQuote,
+  calculateQuote,
+  decimalString,
+  formatNaira,
+  parseDecimal,
+} from "@/lib/rates/decimal";
+import { isWithinNgnLimits } from "@/lib/rates/engine";
+import type { MarketRate, MarketRatesResponse } from "@/lib/market-assets";
 
 function isMarketRatesResponse(value: unknown): value is MarketRatesResponse {
   if (
@@ -34,43 +19,52 @@ function isMarketRatesResponse(value: unknown): value is MarketRatesResponse {
     value === null ||
     !("rates" in value) ||
     !("updatedAt" in value) ||
-    !("source" in value) ||
     !Array.isArray(value.rates) ||
-    typeof value.updatedAt !== "string" ||
-    typeof value.source !== "string"
+    typeof value.updatedAt !== "string"
   ) {
     return false;
   }
 
   return value.rates.every(
-    (rate) =>
+    (rate: unknown): rate is MarketRate =>
       typeof rate === "object" &&
       rate !== null &&
       "symbol" in rate &&
       "name" in rate &&
       "mark" in rate &&
       "tone" in rate &&
-      "priceNgn" in rate &&
-      "marketPriceNgn" in rate &&
+      "marketReferenceRateNgn" in rate &&
+      "customerBuyRateNgn" in rate &&
+      "customerSellRateNgn" in rate &&
       "change24h" in rate &&
+      "minimumNgn" in rate &&
+      "maximumNgn" in rate &&
+      "buyFeeBps" in rate &&
+      "sellFeeBps" in rate &&
+      "status" in rate &&
+      "source" in rate &&
+      "updatedAt" in rate &&
       typeof rate.symbol === "string" &&
       typeof rate.name === "string" &&
       typeof rate.mark === "string" &&
       typeof rate.tone === "string" &&
-      typeof rate.priceNgn === "number" &&
-      Number.isFinite(rate.priceNgn) &&
-      typeof rate.marketPriceNgn === "number" &&
-      Number.isFinite(rate.marketPriceNgn) &&
-      (rate.change24h === null ||
-        (typeof rate.change24h === "number" &&
-          Number.isFinite(rate.change24h))),
+      (typeof rate.marketReferenceRateNgn === "string" ||
+        rate.marketReferenceRateNgn === null) &&
+      (typeof rate.customerBuyRateNgn === "string" ||
+        rate.customerBuyRateNgn === null) &&
+      (typeof rate.customerSellRateNgn === "string" ||
+        rate.customerSellRateNgn === null) &&
+        (typeof rate.change24h === "string" || rate.change24h === null) &&
+      typeof rate.minimumNgn === "string" &&
+      (typeof rate.maximumNgn === "string" || rate.maximumNgn === null) &&
+      typeof rate.buyFeeBps === "number" &&
+      typeof rate.sellFeeBps === "number" &&
+      ["live", "manual", "unavailable", "stale", "paused"].includes(
+        String(rate.status),
+      ) &&
+      (typeof rate.source === "string" || rate.source === null) &&
+      (typeof rate.updatedAt === "string" || rate.updatedAt === null),
   );
-}
-
-function isMarketAssetSymbol(
-  value: string,
-): value is (typeof marketAssets)[number]["symbol"] {
-  return marketAssets.some((asset) => asset.symbol === value);
 }
 
 function getInitialTheme(): "light" | "dark" {
@@ -79,7 +73,6 @@ function getInitialTheme(): "light" | "dark" {
   }
 
   const savedTheme = localStorage.getItem("ogxchange-theme");
-
   if (savedTheme === "dark" || savedTheme === "light") {
     return savedTheme;
   }
@@ -89,15 +82,33 @@ function getInitialTheme(): "light" | "dark" {
     : "light";
 }
 
+function isAmountInput(value: string, direction: "buy" | "sell") {
+  return direction === "buy"
+    ? /^\d+(?:\.\d{1,2})?$/.test(value)
+    : /^\d+(?:\.\d*)?$/.test(value);
+}
+
+function isResultInput(value: string, direction: "buy" | "sell") {
+  return direction === "buy"
+    ? /^\d+(?:\.\d{1,8})?$/.test(value)
+    : /^\d+(?:\.\d{1,2})?$/.test(value);
+}
+
+function formatCrypto(value: string, symbol: string) {
+  const amount = Number(value);
+  return Number.isFinite(amount)
+    ? `${new Intl.NumberFormat("en-US", {
+        maximumFractionDigits: symbol === "BTC" ? 8 : 6,
+      }).format(amount)} ${symbol}`
+    : `— ${symbol}`;
+}
+
 export default function MarketDashboard() {
   const [market, setMarket] = useState<MarketRatesResponse | null>(null);
   const [amount, setAmount] = useState("1");
   const [resultValueDraft, setResultValueDraft] = useState<string | null>(null);
-  const [conversionDirection, setConversionDirection] = useState<
-    "crypto-to-naira" | "naira-to-crypto"
-  >("crypto-to-naira");
-  const [selectedSymbol, setSelectedSymbol] =
-    useState<(typeof marketAssets)[number]["symbol"]>("BTC");
+  const [direction, setDirection] = useState<"buy" | "sell">("sell");
+  const [selectedSymbol, setSelectedSymbol] = useState("BTC");
   const [search, setSearch] = useState("");
   const [showAllRates, setShowAllRates] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -109,10 +120,6 @@ export default function MarketDashboard() {
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem("ogxchange-theme", theme);
   }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((currentTheme) => (currentTheme === "dark" ? "light" : "dark"));
-  };
 
   const refreshRates = useCallback(async () => {
     setIsRefreshing(true);
@@ -128,21 +135,27 @@ export default function MarketDashboard() {
           "error" in result &&
           typeof result.error === "string"
             ? result.error
-            : "Unable to load live rates. Please try again.";
+            : "Unable to load current rates.";
         throw new Error(message);
       }
 
       if (!isMarketRatesResponse(result)) {
-        throw new Error("The market data response was invalid. Please try again.");
+        throw new Error("The rate response was invalid. Please try again.");
       }
 
       setMarket(result);
+      setSelectedSymbol((current) =>
+        result.rates.some((rate) => rate.symbol === current)
+          ? current
+          : result.rates[0]?.symbol ?? "",
+      );
       setError("");
     } catch (refreshError) {
+      setMarket(null);
       setError(
         refreshError instanceof Error
           ? refreshError.message
-          : "Unable to load live rates. Please try again.",
+          : "Unable to load current rates.",
       );
     } finally {
       setIsLoading(false);
@@ -153,7 +166,6 @@ export default function MarketDashboard() {
   useEffect(() => {
     const initialRefreshId = window.setTimeout(() => void refreshRates(), 0);
     const intervalId = window.setInterval(() => void refreshRates(), 60_000);
-
     return () => {
       window.clearTimeout(initialRefreshId);
       window.clearInterval(intervalId);
@@ -169,53 +181,90 @@ export default function MarketDashboard() {
     );
   }, [market, search]);
   const visibleRates =
-    showAllRates || search.trim()
-      ? filteredRates
-      : filteredRates.slice(0, 5);
-
+    showAllRates || search.trim() ? filteredRates : filteredRates.slice(0, 5);
   const selectedRate = market?.rates.find(
     (rate) => rate.symbol === selectedSymbol,
   );
-  const parsedAmount = Number(amount);
-  const nairaToCryptoFactor =
-    1 + NAIRA_TO_CRYPTO_PREMIUM_PERCENT / 100;
-  const convertedNairaAmount =
-    selectedRate && Number.isFinite(parsedAmount) && parsedAmount > 0
-      ? parsedAmount * selectedRate.priceNgn
+  const rateNgn =
+    direction === "buy"
+      ? selectedRate?.customerBuyRateNgn
+      : selectedRate?.customerSellRateNgn;
+  const feeBps =
+    direction === "buy"
+      ? selectedRate?.buyFeeBps
+      : selectedRate?.sellFeeBps;
+  const amountIsValid =
+    isAmountInput(amount, direction) && parseDecimal(amount) > 0n;
+  const quote =
+    selectedRate &&
+    rateNgn &&
+    feeBps !== undefined &&
+    amountIsValid &&
+    (selectedRate.status === "live" || selectedRate.status === "manual")
+      ? calculateQuote({ direction, amount, rateNgn, feeBps })
       : null;
-  const convertedCryptoAmount =
-    selectedRate && Number.isFinite(parsedAmount) && parsedAmount > 0
-      ? parsedAmount / (selectedRate.marketPriceNgn * nairaToCryptoFactor)
-      : null;
-  const resultValue =
-    conversionDirection === "crypto-to-naira"
-      ? convertedNairaAmount
-      : convertedCryptoAmount;
-  const resultValueInput =
-    resultValueDraft ??
-    (resultValue === null
-      ? ""
-      : String(Number(resultValue.toFixed(
-          conversionDirection === "crypto-to-naira"
-            ? 2
-            : selectedSymbol === "BTC" ? 8 : 6,
-        ))));
-  const rateDescription = selectedRate
-    ? conversionDirection === "crypto-to-naira"
-      ? `Rate: ${formatNaira(selectedRate.priceNgn)} / ${selectedSymbol}`
-      : `Market reference: ${formatNaira(selectedRate.marketPriceNgn)} / ${selectedSymbol}`
-    : "Waiting for live rate";
+  const calculatedResult =
+    quote && selectedRate
+      ? direction === "buy"
+        ? formatCrypto(quote.cryptoAmount, selectedRate.symbol)
+        : formatNaira(parseDecimal(quote.ngnAmount))
+      : "";
+  const resultValue = resultValueDraft ?? calculatedResult;
+  const transactionNgn =
+    quote ? parseDecimal(quote.grossNgn) : null;
+  const outsideLimits =
+    transactionNgn !== null &&
+    selectedRate !== undefined &&
+    !isWithinNgnLimits(
+      decimalString(transactionNgn),
+      selectedRate.minimumNgn,
+      selectedRate.maximumNgn,
+    );
+  const rateLabel =
+    selectedRate && rateNgn
+      ? `${direction === "buy" ? "Customer-buy rate" : "Customer-sell rate"}: ${formatNaira(parseDecimal(rateNgn))} / ${selectedSymbol}`
+      : selectedRate?.status === "paused"
+        ? "Quotes paused by rate safety controls"
+        : selectedRate?.status === "stale"
+          ? "Rate is stale; waiting for a fresh update"
+          : "Waiting for a connected market reference";
   const tradeMessage =
-    selectedRate && Number.isFinite(parsedAmount) && parsedAmount > 0
-      ? conversionDirection === "crypto-to-naira"
-        ? `Hello, i want to sell ${formatCrypto(parsedAmount, selectedSymbol)}. are you active?`
-        : `Hello, i want to buy ${formatNaira(parsedAmount)} worth of ${selectedSymbol}, are you active?`
+    quote && selectedRate && !outsideLimits
+      ? direction === "sell"
+        ? `Hello, I want to sell ${formatCrypto(quote.cryptoAmount, selectedSymbol)} at ${formatNaira(parseDecimal(quote.ngnAmount))}. Are you active?`
+        : `Hello, I want to buy ${formatCrypto(quote.cryptoAmount, selectedSymbol)} for ${formatNaira(parseDecimal(amount))}. Are you active?`
       : null;
   const tradeUrl = tradeMessage
     ? `https://wa.me/2347036212091?text=${encodeURIComponent(tradeMessage)}`
     : null;
-  const tradeButtonLabel =
-    conversionDirection === "crypto-to-naira" ? `Sell ${selectedSymbol}` : `Buy ${selectedSymbol}`;
+
+  function changeDirection(nextDirection: "buy" | "sell") {
+    setDirection(nextDirection);
+    setAmount(nextDirection === "buy" ? "50000" : "1");
+    setResultValueDraft(null);
+  }
+
+  function updateResult(value: string) {
+    setResultValueDraft(value);
+    if (
+      !selectedRate ||
+      !rateNgn ||
+      feeBps === undefined ||
+      value === "" ||
+      !isResultInput(value, direction)
+    ) {
+      return;
+    }
+
+    setAmount(
+      calculateInputForQuote({
+        direction,
+        outputAmount: value,
+        rateNgn,
+        feeBps,
+      }),
+    );
+  }
 
   return (
     <main className="rates-page" id="top">
@@ -243,10 +292,11 @@ export default function MarketDashboard() {
           <a href="#converter">Convert</a>
         </nav>
         <div className="rates-header-actions">
+          <Link className="rates-live-label" href="/admin">Admin</Link>
           <button
             type="button"
             className="theme-toggle"
-            onClick={toggleTheme}
+            onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}
             aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             aria-pressed={theme === "dark"}
             title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
@@ -254,17 +304,15 @@ export default function MarketDashboard() {
             <span aria-hidden="true">{theme === "dark" ? "☀" : "☾"}</span>
             <span>{theme === "dark" ? "Light" : "Dark"}</span>
           </button>
-          <a className="rates-live-label" href="#contact">
-            Contact Us
-          </a>
+          <a className="rates-live-label" href="#contact">Contact Us</a>
         </div>
       </header>
 
       <section className="rates-hero">
         <div className="rates-hero-copy">
-          <div className="rates-eyebrow"> CRYPTO PRICES IN NGN</div>
+          <div className="rates-eyebrow">CRYPTO PRICES IN NGN</div>
           <h1>Crypto rates.<br /><span>Clear in naira.</span></h1>
-          <p>Check the latest market price for every supported asset and convert it to Nigerian naira.</p>
+          <p>Compare Ogxchange customer buy and sell rates from current approved market sources.</p>
         </div>
         <div className="rates-hero-side">
           <div className="rates-clock-mark" aria-hidden="true">₦</div>
@@ -274,24 +322,24 @@ export default function MarketDashboard() {
 
       <section className="converter-panel" id="converter" aria-labelledby="converter-title">
         <div className="converter-intro">
-          <span className="panel-kicker">QUICK CONVERT</span>
+          <span className="panel-kicker">QUICK QUOTE</span>
           <h2 id="converter-title">What’s it worth?</h2>
-          <p>Confirm current rate here before giving us a call/text.</p>
+          <p>Indicative only; no order, payment, custody, or transfer is created here.</p>
         </div>
         <div className="converter-workspace">
-          <label className="converter-asset-picker">
-            <span>Crypto asset</span>
+          <div className="converter-asset-picker">
+            <label htmlFor="converter-asset">Crypto asset</label>
             <div className="converter-asset-field">
               <select
+                id="converter-asset"
                 value={selectedSymbol}
                 onChange={(event) => {
-                  if (isMarketAssetSymbol(event.target.value)) {
-                    setResultValueDraft(null);
-                    setSelectedSymbol(event.target.value);
-                  }
+                  setResultValueDraft(null);
+                  setSelectedSymbol(event.target.value);
                 }}
+                disabled={!market?.rates.length}
               >
-                {marketAssets.map((asset) => (
+                {market?.rates.map((asset) => (
                   <option value={asset.symbol} key={asset.symbol}>
                     {asset.symbol} · {asset.name}
                   </option>
@@ -299,10 +347,14 @@ export default function MarketDashboard() {
               </select>
               <span className="converter-select-chevron" aria-hidden="true">⌄</span>
             </div>
-          </label>
+          </div>
+          <div className="quote-direction-tabs" role="group" aria-label="Quote direction">
+            <button type="button" aria-pressed={direction === "buy"} className={direction === "buy" ? "is-active" : ""} onClick={() => changeDirection("buy")}>Buy crypto</button>
+            <button type="button" aria-pressed={direction === "sell"} className={direction === "sell" ? "is-active" : ""} onClick={() => changeDirection("sell")}>Sell crypto</button>
+          </div>
           <div className="converter-controls">
             <label className="converter-input">
-              <span>{conversionDirection === "crypto-to-naira" ? "Crypto amount" : "Naira amount"}</span>
+              <span>{direction === "buy" ? "You pay" : "You send"}</span>
               <div className="converter-field">
                 <input
                   type="number"
@@ -314,91 +366,45 @@ export default function MarketDashboard() {
                     setResultValueDraft(null);
                     setAmount(event.target.value);
                   }}
-                  aria-label={conversionDirection === "crypto-to-naira" ? "Crypto amount to convert" : "Naira amount to convert"}
+                  aria-label={direction === "buy" ? "Naira amount to spend" : `Crypto amount to sell`}
                 />
-                {conversionDirection === "naira-to-crypto" && (
-                  <span className="converter-currency">₦ NGN</span>
-                )}
+                <span className="converter-currency">{direction === "buy" ? "₦ NGN" : selectedSymbol}</span>
               </div>
             </label>
-            <button
-              className="converter-swap"
-              type="button"
-              onClick={() =>
-                {
-                  setResultValueDraft(null);
-                  setConversionDirection((direction) =>
-                    direction === "crypto-to-naira"
-                      ? "naira-to-crypto"
-                      : "crypto-to-naira",
-                  );
-                }
-              }
-              aria-label={
-                conversionDirection === "crypto-to-naira"
-                  ? "Switch to naira-to-crypto conversion"
-                  : "Switch to crypto-to-naira conversion"
-              }
-              title="Switch conversion direction"
-            >
-              ⇄
-            </button>
+            <span className="quote-swap-marker" aria-hidden="true">→</span>
             <div className="converter-result" aria-live="polite">
-              <span>{conversionDirection === "crypto-to-naira" ? "Naira value" : "Crypto value"}</span>
-              <div className={`converter-editable-value${conversionDirection === "crypto-to-naira" ? " is-naira" : ""}`}>
+              <span>{direction === "buy" ? "You receive" : "Estimated payout"}</span>
+              <div className={`converter-editable-value${direction === "sell" ? " is-naira" : ""}`}>
                 <input
-                  type="number"
-                  min="0"
-                  step="any"
+                  type="text"
                   inputMode="decimal"
-                  value={resultValueInput}
+                  value={resultValue}
                   placeholder="—"
-                  disabled={!selectedRate}
-                  onChange={(event) => {
-                    const value = event.currentTarget.value;
-                    setResultValueDraft(value);
-                    if (value === "") {
-                      setAmount("");
-                      return;
-                    }
-
-                    const outputAmount = Number(value);
-                    if (!selectedRate || !Number.isFinite(outputAmount) || outputAmount < 0) {
-                      return;
-                    }
-
-                    setAmount(String(
-                      conversionDirection === "crypto-to-naira"
-                        ? outputAmount / selectedRate.priceNgn
-                        : outputAmount * selectedRate.marketPriceNgn * nairaToCryptoFactor,
-                    ));
-                  }}
+                  disabled={!quote}
+                  onChange={(event) => updateResult(event.currentTarget.value)}
                   onBlur={() => setResultValueDraft(null)}
-                  aria-label={
-                    conversionDirection === "crypto-to-naira"
-                      ? "Naira value in NGN"
-                      : `Crypto value in ${selectedSymbol}`
-                  }
+                  aria-label={direction === "buy" ? `Crypto amount in ${selectedSymbol}` : "Naira payout"}
                 />
-                <span>{conversionDirection === "crypto-to-naira" ? "₦" : selectedSymbol}</span>
+                <span>{direction === "buy" ? selectedSymbol : "₦"}</span>
               </div>
-              <small>{rateDescription}</small>
+              <small>{rateLabel}</small>
+              {quote && (
+                <small>
+                  Fee: {formatNaira(parseDecimal(quote.feeNgn))} · Limits:{" "}
+                  {formatNaira(parseDecimal(selectedRate!.minimumNgn))}
+                  {selectedRate!.maximumNgn
+                    ? ` – ${formatNaira(parseDecimal(selectedRate!.maximumNgn))}`
+                    : " and above"}
+                </small>
+              )}
+              {outsideLimits && <small className="quote-warning">Amount is outside this asset’s transaction limits.</small>}
               {tradeUrl ? (
-                <a
-                  className="converter-trade-button"
-                  href={tradeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {tradeButtonLabel}
+                <a className="converter-trade-button" href={tradeUrl} target="_blank" rel="noopener noreferrer">
+                  Contact to {direction} {selectedSymbol}
                 </a>
               ) : (
-                <button
-                  className="converter-trade-button"
-                  type="button"
-                  disabled
-                >
-                  {tradeButtonLabel}
+                <button className="converter-trade-button" type="button" disabled>
+                  {selectedRate?.status === "paused" ? "Quotes paused" : "Quote unavailable"}
                 </button>
               )}
             </div>
@@ -410,7 +416,7 @@ export default function MarketDashboard() {
         <div className="market-panel-header">
           <div>
             <span className="panel-kicker">SUPPORTED ASSETS</span>
-            <h2 id="market-title">Live market rates</h2>
+            <h2 id="market-title">Customer rates</h2>
           </div>
           <div className="market-actions">
             <label className="market-search">
@@ -423,12 +429,7 @@ export default function MarketDashboard() {
                 aria-label="Search supported assets"
               />
             </label>
-            <button
-              className="refresh-button"
-              type="button"
-              onClick={() => void refreshRates()}
-              disabled={isRefreshing}
-            >
+            <button className="refresh-button" type="button" onClick={() => void refreshRates()} disabled={isRefreshing}>
               <span aria-hidden="true" className={isRefreshing ? "refresh-icon spinning" : "refresh-icon"}>↻</span>
               {isRefreshing ? "Updating" : "Refresh"}
             </button>
@@ -436,48 +437,52 @@ export default function MarketDashboard() {
         </div>
 
         <div className="market-status" aria-live="polite">
-          <span className={`status-dot ${market && !error ? "status-live" : ""}`} />
+          <span className={`status-dot ${market?.rates.some((rate) => rate.status === "live") ? "status-live" : ""}`} />
           {error ? (
-            <span>{market ? "Showing last available rates. " : ""}{error}</span>
+            <span>{error}</span>
           ) : isLoading ? (
-            <span>Getting the latest rates…</span>
-          ) : market ? (
-            <span>
-              Rates in NGN
-              {market.updatedAt && (
-                <> · Updated {new Date(market.updatedAt).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}</>
-              )}
-            </span>
+            <span>Checking approved market rates…</span>
+          ) : market?.warning ? (
+            <span>{market.warning}</span>
           ) : (
-            <span>Rates are unavailable.</span>
+            <span>
+              Rates update automatically
+              {market?.updatedAt && <> · Checked {new Date(market.updatedAt).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}</>}
+            </span>
           )}
         </div>
 
-        <div className="market-table" role="table" aria-label="Cryptocurrency prices in naira">
+        <div className="market-table" role="table" aria-label="Ogxchange customer rates in Nigerian naira">
           <div className="market-table-head" role="row">
             <span role="columnheader">Asset</span>
-            <span role="columnheader">Price in NGN</span>
-            <span role="columnheader">24h change</span>
+            <span role="columnheader">Customer buys</span>
+            <span role="columnheader">Customer sells</span>
             <span role="columnheader">Convert</span>
           </div>
           {visibleRates.map((rate) => (
             <div className="market-table-row" role="row" key={rate.symbol}>
               <div className="market-asset" role="cell">
                 <span className={`market-coin coin-${rate.tone}`}>{rate.mark}</span>
-                <span><strong>{rate.name}</strong><small>{rate.symbol}</small></span>
+                <span>
+                  <strong>{rate.name}</strong>
+                  <small>{rate.symbol} · {rate.status}</small>
+                  {rate.change24h !== null && (
+                    <small className={parseDecimal(rate.change24h) < 0n ? "change-down" : "change-up"}>
+                      24h {parseDecimal(rate.change24h) > 0n ? "+" : ""}{decimalString(parseDecimal(rate.change24h), 2)}%
+                    </small>
+                  )}
+                </span>
               </div>
               <strong className="market-price" role="cell">
-                {formatNaira(rate.priceNgn)}
+                <span className="market-price-buy">
+                {rate.customerBuyRateNgn ? formatNaira(parseDecimal(rate.customerBuyRateNgn)) : "Unavailable"}
+                </span>
                 <small>per {rate.symbol}</small>
               </strong>
-              <span
-                className={`market-change ${rate.change24h === null ? "change-unavailable" : rate.change24h < 0 ? "change-down" : rate.change24h > 0 ? "change-up" : "change-neutral"}`}
-                role="cell"
-              >
-                {rate.change24h === null
-                  ? "—"
-                  : `${rate.change24h > 0 ? "+" : ""}${numberFormatter.format(rate.change24h)}%`}
-              </span>
+              <strong className="market-price market-price-sell" role="cell">
+                {rate.customerSellRateNgn ? formatNaira(parseDecimal(rate.customerSellRateNgn)) : "Unavailable"}
+                <small>per {rate.symbol}</small>
+              </strong>
               <button
                 className="table-convert-button"
                 type="button"
@@ -485,20 +490,18 @@ export default function MarketDashboard() {
                   setSelectedSymbol(rate.symbol);
                   document.getElementById("converter")?.scrollIntoView({ behavior: "smooth" });
                 }}
-                aria-label={`Convert ${rate.symbol} to naira`}
+                aria-label={`Get a quote for ${rate.symbol}`}
               >
-                Convert
+                Quote
               </button>
             </div>
           ))}
           {!isLoading && filteredRates.length === 0 && (
             <div className="market-empty">
-              {market ? "No supported assets match your search." : "Live rates could not be loaded."}
+              {market ? "No supported assets match your search." : "Rates could not be loaded."}
             </div>
           )}
-          {isLoading && !market && (
-            <div className="market-empty">Loading supported asset rates…</div>
-          )}
+          {isLoading && !market && <div className="market-empty">Loading supported asset rates…</div>}
         </div>
         {!search.trim() && filteredRates.length > 5 && (
           <button
@@ -510,50 +513,32 @@ export default function MarketDashboard() {
             {showAllRates ? "See less" : "See more"}
           </button>
         )}
-
         <p className="market-disclaimer">
-          Market prices are indicative and can change quickly. Conversion is an estimate, not an offer to trade. No trades, deposits, or payouts are available on this page.
+          Prices are indicative and depend on connected market sources. Quotes pause automatically when data is missing, stale, or outside configured movement limits. No trades, deposits, or payouts are available on this page.
         </p>
       </section>
 
       <section className="contact-panel" id="contact" aria-labelledby="contact-title">
         <div className="contact-intro">
           <span className="panel-kicker">TRADE WITH US</span>
-          <h2 id="contact-title">We Are Active 24/7.</h2>
-          <p>Contact us with your cryptocurencies both bulk & unit. we got enough cash to pay you instantly. Tap tf in!!!</p>
+          <h2 id="contact-title">Questions about a quote?</h2>
+          <p>Contact Ogxchange to discuss an indicative rate. No transaction is created by this website.</p>
         </div>
         <div className="contact-details">
           <div className="contact-detail">
-            <span className="contact-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M20 11.6a8 8 0 0 1-11.8 7L4 20l1.4-4.1A8 8 0 1 1 20 11.6Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M8.2 8.1c.2-.5.5-.5.8-.5h.5c.2 0 .4.1.5.4l.7 1.6c.1.2.1.4-.1.6l-.5.6c-.2.2-.2.4 0 .6.5.8 1.1 1.4 1.9 1.9.2.1.4.1.6-.1l.6-.6c.2-.2.4-.2.6-.1l1.5.7c.3.1.4.3.4.5v.5c0 .3-.1.6-.5.8-.5.3-1.1.4-1.7.3-1-.2-2.2-.9-3.3-2-1.1-1.1-1.8-2.3-2-3.3-.1-.6 0-1.2.3-1.8Z" fill="currentColor" />
-              </svg>
-            </span>
+            <span className="contact-icon" aria-hidden="true">◉</span>
             <a href="https://wa.me/2347036212091" target="_blank" rel="noopener noreferrer">
-              <div><small>Whatsapp</small><strong>Chat With Us</strong></div>
+              <div><small>WHATSAPP</small><strong>Chat With Us</strong></div>
             </a>
           </div>
           <div className="contact-detail">
-            <span className="contact-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <path d="M7.2 3.8h3l1.5 4.1-2 1.7a15.4 15.4 0 0 0 4.7 4.7l1.7-2 4.1 1.5v3c0 1-.8 1.8-1.8 1.8A14.6 14.6 0 0 1 5.4 5.6c0-1 .8-1.8 1.8-1.8Z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <a href="tel:+2347036212091" target="_blank" rel="noopener noreferrer">
-              <div><small>Call Us</small><strong>+2347036212091</strong></div>
-            </a>
+            <span className="contact-icon" aria-hidden="true">⌕</span>
+            <a href="tel:+2347036212091"><div><small>CALL US</small><strong>+2347036212091</strong></div></a>
           </div>
           <div className="contact-detail">
-            <span className="contact-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <rect x="3.5" y="3.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="1.7" />
-                <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.7" />
-                <circle cx="17.5" cy="6.8" r="1" fill="currentColor" />
-              </svg>
-            </span>
-            <a href="https://www.instagram.com/ogx_change?obrf=OWZybnN0cnBsZG9v&utm_source=qr" target="_blank" rel="noopener noreferrer">
-              <div><small>Instagram</small><strong>Visit Our Page</strong></div>
+            <span className="contact-icon" aria-hidden="true">◎</span>
+            <a href="https://www.instagram.com/ogx_change" target="_blank" rel="noopener noreferrer">
+              <div><small>INSTAGRAM</small><strong>Visit Our Page</strong></div>
             </a>
           </div>
         </div>
@@ -563,7 +548,8 @@ export default function MarketDashboard() {
         <span>© 2026 Ogxchange</span>
         <div className="rates-footer-links">
           <Link href="/privacy-policy">Privacy Policy</Link>
-          <span>Market data · For information only</span>
+          <Link href="/admin">Rate management</Link>
+          <span>Market data · Indicative only</span>
         </div>
       </footer>
       <a className="back-to-top" href="#top" aria-label="Back to top" title="Back to top">
