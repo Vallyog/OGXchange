@@ -129,14 +129,25 @@ function formatNaira(value: string | null | undefined) {
 function buildDraft(setting?: AssetSettings): AssetDraft {
   return {
     automaticRatesEnabled: setting?.automatic_rates_enabled ?? true,
-    customerBuyFixedMarginNgn: setting?.customer_buy_fixed_margin_ngn ?? "0",
+    customerBuyFixedMarginNgn: String(setting?.customer_buy_fixed_margin_ngn ?? "0"),
     customerBuyMarginPercent: percentageFromBps(setting?.customer_buy_margin_bps ?? 290),
-    customerSellFixedMarginNgn: setting?.customer_sell_fixed_margin_ngn ?? "0",
+    customerSellFixedMarginNgn: String(setting?.customer_sell_fixed_margin_ngn ?? "0"),
     customerSellMarginPercent: percentageFromBps(setting?.customer_sell_margin_bps ?? 286),
-    manualCustomerBuyRateNgn: setting?.manual_customer_buy_rate_ngn ?? "",
-    manualCustomerSellRateNgn: setting?.manual_customer_sell_rate_ngn ?? "",
-    minimumNgn: setting?.minimum_ngn ?? "0",
-    maximumNgn: setting?.maximum_ngn ?? "",
+    manualCustomerBuyRateNgn:
+      setting?.manual_customer_buy_rate_ngn === null ||
+      setting?.manual_customer_buy_rate_ngn === undefined
+        ? ""
+        : String(setting.manual_customer_buy_rate_ngn),
+    manualCustomerSellRateNgn:
+      setting?.manual_customer_sell_rate_ngn === null ||
+      setting?.manual_customer_sell_rate_ngn === undefined
+        ? ""
+        : String(setting.manual_customer_sell_rate_ngn),
+    minimumNgn: String(setting?.minimum_ngn ?? "0"),
+    maximumNgn:
+      setting?.maximum_ngn === null || setting?.maximum_ngn === undefined
+        ? ""
+        : String(setting.maximum_ngn),
     buyFeePercent: percentageFromBps(setting?.buy_fee_bps ?? 0),
     sellFeePercent: percentageFromBps(setting?.sell_fee_bps ?? 0),
     quotePaused: setting?.quote_paused ?? false,
@@ -346,7 +357,7 @@ export default function AdminRatesDashboard() {
             parsed.controls.maximum_market_movement_bps,
           ),
           staleAfterSeconds: String(parsed.controls.stale_after_seconds),
-          minimumP2pLiquidityNgn: parsed.controls.minimum_p2p_liquidity_ngn,
+          minimumP2pLiquidityNgn: String(parsed.controls.minimum_p2p_liquidity_ngn),
           minimumP2pListings: String(parsed.controls.minimum_p2p_listings),
         });
       }
