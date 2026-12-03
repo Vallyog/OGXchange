@@ -23,7 +23,7 @@ Requirements: Node.js 20 or newer and npm.
    npm install
    ```
 
-2. Create a Supabase project. In **Project Settings → API**, copy the project URL, publishable/anon key, and service-role key. Copy `.env.example` to `.env.local`; set the Supabase variables, a long random `CRON_SECRET`, and optionally a CoinGecko demo key. Keep `EXCHANGE_MODE=demo`.
+2. Create a Supabase project. In **Project Settings → API**, copy the project URL, publishable/anon key, and service-role key. Copy `.env.example` to `.env.local`; set the Supabase variables and optionally a CoinGecko demo key. Set a long random `CRON_SECRET` only if you configure a scheduled rate refresh. Keep `EXCHANGE_MODE=demo`.
 
    ```bash
    cp .env.example .env.local
@@ -65,9 +65,9 @@ Requirements: Node.js 20 or newer and npm.
 - The dashboard configures assets, automatic/manual rates, buy/sell fixed and percentage margins, transaction limits, fees, provider priority, global freeze, P2P liquidity/listing minimums, stale timeout, and maximum movement before pause.
 - Manual mode requires both customer-buy and customer-sell rates. Automatic mode calculates customer-buy as market reference plus the configured customer-buy margin, and customer-sell as market reference minus the customer-sell margin.
 - The engine filters invalid/low-liquidity listings, rejects outliers around the median, honors provider priority, derives other asset/NGN references from asset/USDT × USDT/NGN, and pauses quotes on missing/stale data, unsafe market movement, or a global freeze.
-- `vercel.json` schedules `/api/rates/refresh` once per minute. Configure `CRON_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, and Supabase URL in Vercel; local refresh requires the same secret in the `Authorization: Bearer …` header. The API does not expose credentials to the browser.
+- The admin dashboard’s **Refresh market data** button runs a protected refresh on demand. This project does not define a Vercel Cron schedule because Vercel Hobby limits cron jobs to once per day; that frequency is too slow for safe live quotes. To automate one-minute refreshes, use Vercel Pro or a trusted external scheduler to call `/api/rates/refresh` with `Authorization: Bearer …` using the server-only `CRON_SECRET`.
 - The included Bybit, Bitget, and OKX adapters deliberately return “disconnected” until authorized API access and an approved endpoint integration are supplied. Do not mark a provider live until it passes data validation and operational checks.
-- Provider health is checked on each scheduled refresh. Customer-facing rate reads hide stale values instead of labeling them live.
+- Provider health is checked whenever rates are refreshed. Customer-facing rate reads hide stale values instead of labeling them live.
 
 ## Database access model
 
@@ -87,7 +87,7 @@ npm run build
 
 ## Deploying to Vercel
 
-Import the repository into Vercel and set the variables from `.env.example` in the project’s environment settings, including the server-only Supabase service-role key and `CRON_SECRET`. Configure matching Supabase Auth URLs, apply both migrations, and keep `EXCHANGE_MODE=demo`. Vercel Cron invokes the rate refresh every minute. P2P quotes remain unavailable until an authorized adapter is implemented and connected.
+Import the repository into Vercel and set the variables from `.env.example` in the project’s environment settings, including the server-only Supabase service-role key. Configure matching Supabase Auth URLs, apply both migrations, and keep `EXCHANGE_MODE=demo`. On Vercel Hobby, refresh rates manually from the admin dashboard; one-minute scheduled refresh requires Vercel Pro or a trusted external scheduler and a server-only `CRON_SECRET`. P2P quotes remain unavailable until an authorized adapter is implemented and connected.
 
 ## Nigerian regulatory review before launch
 
