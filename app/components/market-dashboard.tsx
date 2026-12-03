@@ -309,9 +309,9 @@ export default function MarketDashboard() {
 
       <section className="rates-hero">
         <div className="rates-hero-copy">
-          <div className="rates-eyebrow">CRYPTO PRICES IN NGN</div>
+          <div className="rates-eyebrow">CRYPTO RATES IN NAIRA</div>
           <h1>Crypto rates.<br /><span>Clear in naira.</span></h1>
-          <p>Compare Ogxchange customer buy and sell rates from current approved market sources.</p>
+          <p>Check indicative buy and sell rates for supported cryptocurrencies, all shown in Nigerian naira.</p>
         </div>
         <div className="rates-hero-side">
           <div className="rates-clock-mark" aria-hidden="true">₦</div>
@@ -323,7 +323,7 @@ export default function MarketDashboard() {
         <div className="converter-intro">
           <span className="panel-kicker">QUICK QUOTE</span>
           <h2 id="converter-title">What’s it worth?</h2>
-          <p>Indicative only; no order, payment, custody, or transfer is created here.</p>
+          <p>Choose a cryptocurrency and amount to see an estimate. Contact us to confirm the current rate.</p>
         </div>
         <div className="converter-workspace">
           <div className="converter-asset-picker">
@@ -415,7 +415,7 @@ export default function MarketDashboard() {
         <div className="market-panel-header">
           <div>
             <span className="panel-kicker">SUPPORTED ASSETS</span>
-            <h2 id="market-title">Customer rates</h2>
+            <h2 id="market-title">Live market rates</h2>
           </div>
           <div className="market-actions">
             <label className="market-search">
@@ -445,8 +445,8 @@ export default function MarketDashboard() {
             <span>{market.warning}</span>
           ) : (
             <span>
-              Rates update automatically
-              {market?.updatedAt && <> · Checked {new Date(market.updatedAt).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}</>}
+              Rate data checked
+              {market?.updatedAt && <> at {new Date(market.updatedAt).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}</>}
             </span>
           )}
         </div>
@@ -454,8 +454,8 @@ export default function MarketDashboard() {
         <div className="market-table" role="table" aria-label="Ogxchange customer rates in Nigerian naira">
           <div className="market-table-head" role="row">
             <span role="columnheader">Asset</span>
-            <span role="columnheader">Customer buys</span>
-            <span role="columnheader">Customer sells</span>
+            <span role="columnheader">Buy rate</span>
+            <span role="columnheader">Sell rate</span>
             <span role="columnheader">Convert</span>
           </div>
           {visibleRates.map((rate) => (
@@ -513,15 +513,15 @@ export default function MarketDashboard() {
           </button>
         )}
         <p className="market-disclaimer">
-          Prices are indicative and depend on connected market sources. Quotes pause automatically when data is missing, stale, or outside configured movement limits. No trades, deposits, or payouts are available on this page.
+          Market prices are indicative and can change quickly. Conversion is an estimate, not an offer to trade. No trades, deposits, or payouts are available on this page.
         </p>
       </section>
 
       <section className="contact-panel" id="contact" aria-labelledby="contact-title">
         <div className="contact-intro">
-          <span className="panel-kicker">TRADE WITH US</span>
-          <h2 id="contact-title">Questions about a quote?</h2>
-          <p>Contact Ogxchange to discuss an indicative rate. No transaction is created by this website.</p>
+          <span className="panel-kicker">GET IN TOUCH</span>
+          <h2 id="contact-title">We’re here 24/7.</h2>
+          <p>Looking to buy or sell in bulk or smaller amounts? Contact us to discuss current rates and availability.</p>
         </div>
         <div className="contact-details">
           <div className="contact-detail">
